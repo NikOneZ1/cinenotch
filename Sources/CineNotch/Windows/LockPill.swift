@@ -2,7 +2,7 @@ import AppKit
 import Combine
 import SwiftUI
 
-/// While licensing is on and this Mac isn't activated (and not in its 7-day trial), a Picture in Picture video can't be docked. This says so, politely:
+/// While licensing is on and this Mac isn't activated (and not in its 72-hour trial), a Picture in Picture video can't be docked. This says so, politely:
 /// a small pill under the top edge, shown only while there's a video it could have been, with "Buy" and "Enter Key".
 /// "Not now" hides it until the next video. It never exists with licensing off.
 @MainActor

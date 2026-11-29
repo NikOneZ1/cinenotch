@@ -1,10 +1,10 @@
 import Foundation
 import Security
 
-// The 7-day trial. A new Mac (not licensed, not an early supporter) gets every feature for 7 days from its first launch
-// of a build with licensing on, then the usual soft lock. Nothing here touches the network. Like the license, it keeps
-// honest people honest: the first-launch date is kept in the Keychain and mirrored in the defaults, so deleting one
-// doesn't start it over, and moving the clock back doesn't add days. It is not DRM.
+// The 72-hour trial. A new Mac (not licensed, not an early supporter) gets every feature for 72 hours from its first
+// launch of a build with licensing on, then the usual soft lock. Nothing here touches the network. Like the license, it
+// keeps honest people honest: the first-launch date is kept in the Keychain and mirrored in the defaults, so deleting one
+// doesn't start it over, and moving the clock back doesn't add time. It is not DRM.
 
 /// When this Mac's trial started, and the latest time the app saw. Both only ever move in the conservative direction:
 /// the start never moves later, the last-seen never moves earlier.
@@ -21,9 +21,35 @@ public struct TrialRecord: Codable, Equatable, Sendable {
 public enum TrialStatus: Equatable, Sendable {
     /// No trial here: licensing is off, the trial hasn't been read yet, or it doesn't apply to this Mac.
     case inactive
-    /// `daysLeft` counts the started day: 7 on the first day, 1 on the last.
-    case active(daysLeft: Int)
+    /// `remaining` is the time left, always > 0. The countdown text is derived from it (see `countdown`).
+    case active(remaining: TimeInterval)
     case expired
+
+    /// How the time left reads: whole days (rounded up) while more than 24 hours are left, then whole hours (rounded up)
+    /// down to 1 hour, then "less than one hour".
+    public enum Countdown: Equatable, Sendable {
+        case days(Int)
+        case hours(Int)
+        case lessThanOneHour
+
+        public init(remaining: TimeInterval) {
+            if remaining > TrialClock.day {
+                self = .days(Int((remaining / TrialClock.day).rounded(.up)))
+            } else if remaining >= TrialClock.hour {
+                self = .hours(Int((remaining / TrialClock.hour).rounded(.up)))
+            } else {
+                self = .lessThanOneHour
+            }
+        }
+
+        public var text: String {
+            switch self {
+            case .days(let n): return n == 1 ? "1 day left" : "\(n) days left"
+            case .hours(let n): return n == 1 ? "1 hour left" : "\(n) hours left"
+            case .lessThanOneHour: return "Less than 1 hour left"
+            }
+        }
+    }
 
     public var isActive: Bool {
         if case .active = self { return true }
@@ -32,26 +58,30 @@ public enum TrialStatus: Equatable, Sendable {
 
     public var isExpired: Bool { self == .expired }
 
-    /// "7 days left", "1 day left". Nil unless active.
-    public var daysLeftText: String? {
-        guard case .active(let days) = self else { return nil }
-        return days == 1 ? "1 day left" : "\(days) days left"
+    /// Nil unless active.
+    public var countdown: Countdown? {
+        guard case .active(let remaining) = self else { return nil }
+        return Countdown(remaining: remaining)
     }
+
+    /// "3 days left", "2 days left", "24 hours left", "1 hour left", "Less than 1 hour left". Nil unless active.
+    public var countdownText: String? { countdown?.text }
 }
 
 /// The trial's arithmetic, with no clock or storage of its own.
 public enum TrialClock {
-    public static let duration: TimeInterval = 7 * 24 * 3600
+    public static let duration: TimeInterval = 72 * 3600
     static let day: TimeInterval = 24 * 3600
+    static let hour: TimeInterval = 3600
 
-    /// Days are counted from `max(now, lastSeen)`, so a clock set back never gives days back. A clock set to before the
+    /// Time left is counted from `max(now, lastSeen)`, so a clock set back never gives time back. A clock set to before the
     /// start counts as the last time seen: the original window stays, nothing starts over.
     public static func status(of record: TrialRecord, now: Date) -> TrialStatus {
         let effective = max(now, record.lastSeenDate)
         let elapsed = max(0, effective.timeIntervalSince(record.startDate))
         let remaining = duration - elapsed
         guard remaining > 0 else { return .expired }
-        return .active(daysLeft: Int((remaining / day).rounded(.up)))
+        return .active(remaining: remaining)
     }
 
     /// The record after a look at the clock: last-seen moves forward, never back.
@@ -164,7 +194,7 @@ public final class DefaultsTrialStore: TrialStoring {
         switch (date(startKey), date(lastSeenKey)) {
         case let (start?, seen?): return TrialRecord(startDate: start, lastSeenDate: seen)
         case let (start?, nil): return TrialRecord(startDate: start, lastSeenDate: start)
-        // A last-seen without its start was edited: assume the trial is used up rather than give days.
+        // A last-seen without its start was edited: assume the trial is used up rather than give time.
         case let (nil, seen?): return TrialRecord(startDate: seen.addingTimeInterval(-TrialClock.duration), lastSeenDate: seen)
         case (nil, nil): return nil
         }
@@ -281,24 +311,33 @@ public final class TrialManager: ObservableObject {
 
     private let store: TrialStoring
     private let now: () -> Date
-    /// `--debug-trial-days-left`: the status is pinned and the store is never touched.
-    private let fixedDaysLeft: Int?
+    /// `--debug-trial-days-left` / `--debug-trial-hours-left`: the time left is pinned and the store is never touched.
+    private let fixedRemaining: TimeInterval?
     private var record: TrialRecord?
     private var timer: Timer?
     private var retries = 0
 
-    public init(store: TrialStoring, now: @escaping () -> Date = Date.init, fixedDaysLeft: Int? = nil) {
+    /// `fixedRemaining`: pin the time left for this run (0 or less for ended). See `pinnedRemaining(daysLeft:hoursLeft:)`.
+    public init(store: TrialStoring, now: @escaping () -> Date = Date.init, fixedRemaining: TimeInterval? = nil) {
         self.store = store
         self.now = now
-        self.fixedDaysLeft = fixedDaysLeft
+        self.fixedRemaining = fixedRemaining
+    }
+
+    /// The pinned time left for the debug flags: hours-left wins over days-left, n days is n × 24 hours (so 1 day reads
+    /// "24 hours left", the same as a real clock), 0 means ended. Nil when neither flag is set.
+    public static func pinnedRemaining(daysLeft: Int?, hoursLeft: Int?) -> TimeInterval? {
+        if let hoursLeft { return TimeInterval(max(0, hoursLeft)) * TrialClock.hour }
+        if let daysLeft { return TimeInterval(max(0, daysLeft)) * TrialClock.day }
+        return nil
     }
 
     public func start() {
         guard !isStarted else { return }
         isStarted = true
-        if let fixedDaysLeft {
-            status = fixedDaysLeft > 0 ? .active(daysLeft: fixedDaysLeft) : .expired
-            LicenseLog.write("trial: pinned to \(status)")
+        if let fixedRemaining {
+            status = fixedRemaining > 0 ? .active(remaining: fixedRemaining) : .expired
+            LicenseLog.write("trial: pinned to \(status.countdownText ?? "ended")")
             return
         }
         refresh()
@@ -315,7 +354,7 @@ public final class TrialManager: ObservableObject {
 
     /// Reads the record (creating it on the first launch), moves last-seen forward, writes it back to every copy.
     public func refresh() {
-        guard isStarted, fixedDaysLeft == nil else { return }
+        guard isStarted, fixedRemaining == nil else { return }
         let n = now()
         let stored: TrialRecord?
         do {

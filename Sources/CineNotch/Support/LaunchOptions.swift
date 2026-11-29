@@ -45,8 +45,12 @@ struct LaunchOptions {
     var debugLicenseReset = false
     /// `--debug-trial-reset`: forget the debug trial (its own Keychain item and defaults keys) first. Never the real one.
     var debugTrialReset = false
-    /// `--debug-trial-days-left <n>`: pin the trial for this run, n > 0 days left or 0 for ended. Nothing is stored.
+    /// `--debug-trial-days-left <n>`: pin the trial for this run to n × 24 hours left, or 0 for ended. 1 reads
+    /// "24 hours left", like a real clock at 24 hours. Nothing is stored.
     var debugTrialDaysLeft: Int?
+    /// `--debug-trial-hours-left <n>`: pin the trial for this run to n hours left, or 0 for ended. Wins over days-left.
+    /// Nothing is stored.
+    var debugTrialHoursLeft: Int?
     /// `--debug-license-activate <key>` / `--debug-license-deactivate`: do it at launch, as the License tab would. Debug Keychain only.
     var debugLicenseActivate: String?
     var debugLicenseDeactivate = false
@@ -80,6 +84,8 @@ struct LaunchOptions {
             case "--debug-trial-reset": options.debugTrialReset = true
             case "--debug-trial-days-left":
                 if let text = args.next(), let days = Int(text) { options.debugTrialDaysLeft = max(0, days) }
+            case "--debug-trial-hours-left":
+                if let text = args.next(), let hours = Int(text) { options.debugTrialHoursLeft = max(0, hours) }
             case "--debug-license-activate":
                 if let key = args.next() { options.debugLicenseActivate = key }
             case "--debug-license-deactivate": options.debugLicenseDeactivate = true

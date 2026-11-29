@@ -80,9 +80,9 @@ final class StatusMenu: NSObject, NSMenuDelegate {
             return
         }
 
-        // During the 7-day trial everything works; this says how long, and opens the License tab.
-        if let daysLeft = gate.trialStatus.daysLeftText {
-            menu.addItem(makeItem("Free trial: \(daysLeft)", #selector(enterLicenseKey), symbol: "clock"))
+        // During the 72-hour trial everything works; this says how long, and opens the License tab.
+        if let timeLeft = gate.trialStatus.countdownText {
+            menu.addItem(makeItem("Free trial: \(timeLeft)", #selector(enterLicenseKey), symbol: "clock"))
             menu.addItem(.separator())
         }
 

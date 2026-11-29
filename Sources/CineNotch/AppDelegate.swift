@@ -10,7 +10,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let gaze = GazeController()
     private let updates = Updates()
     private lazy var license = Licensing.makeManager(options: options)
-    /// The license, or an active 7-day trial on a Mac that was never activated: what the core features go by.
+    /// The license, or an active 72-hour trial on a Mac that was never activated: what the core features go by.
     private lazy var gate = FeatureGate(license: license, trial: Licensing.makeTrialManager(options: options, license: license))
     private let loginItem = LoginItem()
     private var hotKeys: HotKeys?

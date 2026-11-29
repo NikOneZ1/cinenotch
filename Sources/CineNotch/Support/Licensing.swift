@@ -56,7 +56,7 @@ enum Licensing {
         options.debugLicenseEnabled || options.debugLicenseServer != nil || options.debugLicensePublicKey != nil
     }
 
-    /// The 7-day trial. Built always, but it reads and writes nothing until `FeatureGate` starts it, which only happens
+    /// The 72-hour trial. Built always, but it reads and writes nothing until `FeatureGate` starts it, which only happens
     /// with licensing on and a Mac that was never activated.
     @MainActor static func makeTrialManager(options: LaunchOptions, license: LicenseManager) -> TrialManager {
         // Only ever the debug record: a real trial can't be reset from the command line.
@@ -65,10 +65,11 @@ enum Licensing {
             Log.info("trial: debug trial reset")
         }
         let store: TrialStoring = options.debugLicenseState != nil
-            // A pinned license state reads no Keychain, and neither does its trial: a fresh 7 days every run.
+            // A pinned license state reads no Keychain, and neither does its trial: a fresh 72 hours every run.
             ? MemoryTrialStore()
             : MirroredTrialStore.keychainAndDefaults(account: license.configuration.storeAccount)
-        return TrialManager(store: store, fixedDaysLeft: options.debugTrialDaysLeft)
+        let pinned = TrialManager.pinnedRemaining(daysLeft: options.debugTrialDaysLeft, hoursLeft: options.debugTrialHoursLeft)
+        return TrialManager(store: store, fixedRemaining: pinned)
     }
 
     private static func fixedState(_ name: String) -> LicenseState? {

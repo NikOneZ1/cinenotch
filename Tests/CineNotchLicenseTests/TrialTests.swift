@@ -1,7 +1,7 @@
 import XCTest
 @testable import CineNotchLicense
 
-/// The 7-day trial: day math, the clock set back, the two copies of the record, and the license winning over it.
+/// The 72-hour trial: the countdown math, the clock set back, the two copies of the record, and the license winning over it.
 /// Everything here is in memory (clock, stores): no Keychain, no network.
 private let hour: TimeInterval = 3600
 private let day: TimeInterval = 86400
@@ -18,50 +18,97 @@ final class TrialClockTests: XCTestCase {
         TrialClock.status(of: TrialRecord(startDate: t0, lastSeenDate: t0), now: t0.addingTimeInterval(elapsed))
     }
 
-    func testDayMath() {
-        XCTAssertEqual(status(after: 0), .active(daysLeft: 7), "first launch")
-        XCTAssertEqual(status(after: day - 1), .active(daysLeft: 7), "just under 24h")
-        XCTAssertEqual(status(after: day), .active(daysLeft: 6), "at 24h")
-        XCTAssertEqual(status(after: day + 1), .active(daysLeft: 6))
-        for n in 0..<7 {
-            XCTAssertEqual(status(after: Double(n) * day), .active(daysLeft: 7 - n), "after \(n) full days")
-        }
-        XCTAssertEqual(status(after: 6 * day), .active(daysLeft: 1), "the last day")
-        XCTAssertEqual(status(after: 7 * day - 1), .active(daysLeft: 1), "the last second of the last day")
-        XCTAssertEqual(status(after: 7 * day), .expired, "at exactly 7*24h")
-        XCTAssertEqual(status(after: 7 * day + 1), .expired)
+    private func text(after elapsed: TimeInterval) -> String? { status(after: elapsed).countdownText }
+    private func text(remaining: TimeInterval) -> String? { TrialStatus.active(remaining: remaining).countdownText }
+
+    func testDurationIs72Hours() {
+        XCTAssertEqual(TrialClock.duration, 72 * hour)
+    }
+
+    func testRemainingTimeIsTheSourceOfTruth() {
+        XCTAssertEqual(status(after: 0), .active(remaining: 72 * hour), "first launch")
+        XCTAssertEqual(status(after: hour), .active(remaining: 71 * hour))
+        XCTAssertEqual(status(after: 72 * hour - 1), .active(remaining: 1))
+        XCTAssertEqual(status(after: 72 * hour), .expired, "at exactly 72h")
+        XCTAssertEqual(status(after: 72 * hour + 1), .expired)
         XCTAssertEqual(status(after: 400 * day), .expired)
     }
 
-    func testDaysLeftText() {
-        XCTAssertEqual(TrialStatus.active(daysLeft: 7).daysLeftText, "7 days left")
-        XCTAssertEqual(TrialStatus.active(daysLeft: 2).daysLeftText, "2 days left")
-        XCTAssertEqual(TrialStatus.active(daysLeft: 1).daysLeftText, "1 day left")
-        XCTAssertNil(TrialStatus.expired.daysLeftText)
-        XCTAssertNil(TrialStatus.inactive.daysLeftText)
+    func testCountdownOverTheTrial() {
+        XCTAssertEqual(text(after: 0), "3 days left", "first launch")
+        XCTAssertEqual(text(after: day), "2 days left", "24h elapsed")
+        XCTAssertEqual(text(after: 2 * day), "24 hours left", "48h elapsed: switch to hours")
+        XCTAssertEqual(text(after: 71 * hour), "1 hour left", "1 hour remaining")
+        XCTAssertEqual(text(after: 71 * hour + 1), "Less than 1 hour left")
+        XCTAssertEqual(text(after: 72 * hour - 1), "Less than 1 hour left", "the last second")
+        XCTAssertNil(text(after: 72 * hour), "ended at exactly 72h")
+        XCTAssertNil(text(after: 73 * hour))
+    }
+
+    func testCountdownRoundsUpAtTheBoundaries() {
+        // 72h and 48h remaining.
+        XCTAssertEqual(text(remaining: 72 * hour), "3 days left", "exactly 72h")
+        XCTAssertEqual(text(remaining: 48 * hour + 1), "3 days left", "just over 48h")
+        XCTAssertEqual(text(remaining: 48 * hour), "2 days left", "exactly 48h")
+        XCTAssertEqual(text(remaining: 48 * hour - 1), "2 days left", "just under 48h")
+        // 24h remaining: days switch to hours.
+        XCTAssertEqual(text(remaining: 24 * hour + 1), "2 days left", "just over 24h")
+        XCTAssertEqual(text(remaining: 24 * hour), "24 hours left", "exactly 24h")
+        XCTAssertEqual(text(remaining: 24 * hour - 1), "24 hours left", "just under 24h")
+        XCTAssertEqual(text(remaining: 23 * hour), "23 hours left")
+        // 2h and 1h remaining.
+        XCTAssertEqual(text(remaining: 2 * hour), "2 hours left", "exactly 2h")
+        XCTAssertEqual(text(remaining: hour + 1), "2 hours left", "just over 1h")
+        XCTAssertEqual(text(remaining: hour), "1 hour left", "exactly 1h")
+        XCTAssertEqual(text(remaining: hour - 1), "Less than 1 hour left", "just under 1h")
+        XCTAssertEqual(text(remaining: 1), "Less than 1 hour left")
+    }
+
+    func testCountdownCases() {
+        XCTAssertEqual(TrialStatus.active(remaining: 72 * hour).countdown, .days(3))
+        XCTAssertEqual(TrialStatus.active(remaining: 24 * hour).countdown, .hours(24))
+        XCTAssertEqual(TrialStatus.active(remaining: hour).countdown, .hours(1))
+        XCTAssertEqual(TrialStatus.active(remaining: 59 * 60).countdown, .lessThanOneHour)
+        XCTAssertNil(TrialStatus.expired.countdown)
+        XCTAssertNil(TrialStatus.inactive.countdown)
+    }
+
+    func testCountdownText() {
+        XCTAssertEqual(TrialStatus.Countdown.days(3).text, "3 days left")
+        XCTAssertEqual(TrialStatus.Countdown.days(2).text, "2 days left")
+        XCTAssertEqual(TrialStatus.Countdown.hours(24).text, "24 hours left")
+        XCTAssertEqual(TrialStatus.Countdown.hours(2).text, "2 hours left")
+        XCTAssertEqual(TrialStatus.Countdown.hours(1).text, "1 hour left")
+        XCTAssertEqual(TrialStatus.Countdown.lessThanOneHour.text, "Less than 1 hour left")
+        XCTAssertNil(TrialStatus.expired.countdownText)
+        XCTAssertNil(TrialStatus.inactive.countdownText)
     }
 
     func testExpiryIsAHardStop() {
-        let expired = status(after: 7 * day)
+        let expired = status(after: 72 * hour)
         XCTAssertFalse(expired.isActive)
         XCTAssertTrue(expired.isExpired)
         XCTAssertFalse(TrialAccess.isUnlocked(.unlicensed(.never), trial: expired))
+        XCTAssertTrue(status(after: 72 * hour - 1).isActive)
     }
 
-    func testClockSetBackDoesNotGiveDaysBack() {
-        // Used for 3.5 days, then the clock goes back two days.
-        let record = TrialRecord(startDate: t0, lastSeenDate: t0.addingTimeInterval(3.5 * day))
-        XCTAssertEqual(TrialClock.status(of: record, now: record.lastSeenDate), .active(daysLeft: 4))
-        XCTAssertEqual(TrialClock.status(of: record, now: t0.addingTimeInterval(1.5 * day)), .active(daysLeft: 4))
+    func testClockSetBackDoesNotGiveTimeBack() {
+        // Used for 36 hours, then the clock goes back a day.
+        let record = TrialRecord(startDate: t0, lastSeenDate: t0.addingTimeInterval(36 * hour))
+        XCTAssertEqual(TrialClock.status(of: record, now: record.lastSeenDate), .active(remaining: 36 * hour))
+        let setBack = TrialClock.status(of: record, now: t0.addingTimeInterval(12 * hour))
+        XCTAssertEqual(setBack, .active(remaining: 36 * hour))
+        XCTAssertEqual(setBack.countdownText, "2 days left")
         // Last-seen never moves back.
         XCTAssertEqual(TrialClock.touched(record, now: t0), record)
     }
 
     func testClockSetBeforeTheStartDoesNotStartOver() {
-        let record = TrialRecord(startDate: t0, lastSeenDate: t0.addingTimeInterval(6.5 * day))
+        let record = TrialRecord(startDate: t0, lastSeenDate: t0.addingTimeInterval(70 * hour))
         let status = TrialClock.status(of: record, now: t0.addingTimeInterval(-30 * day))
-        XCTAssertEqual(status, .active(daysLeft: 1))
-        let expired = TrialRecord(startDate: t0, lastSeenDate: t0.addingTimeInterval(8 * day))
+        XCTAssertEqual(status, .active(remaining: 2 * hour))
+        XCTAssertEqual(status.countdownText, "2 hours left")
+        let expired = TrialRecord(startDate: t0, lastSeenDate: t0.addingTimeInterval(4 * day))
         XCTAssertEqual(TrialClock.status(of: expired, now: t0.addingTimeInterval(-30 * day)), .expired)
     }
 
@@ -81,25 +128,25 @@ final class TrialAccessTests: XCTestCase {
     private let early = LicenseState.earlySupporter(since: t0)
 
     func testTrialUnlocksOnlyANeverActivatedMac() {
-        XCTAssertTrue(TrialAccess.isUnlocked(.unlicensed(.never), trial: .active(daysLeft: 3)))
+        XCTAssertTrue(TrialAccess.isUnlocked(.unlicensed(.never), trial: .active(remaining: 3 * hour)))
         XCTAssertFalse(TrialAccess.isUnlocked(.unlicensed(.never), trial: .expired))
         XCTAssertFalse(TrialAccess.isUnlocked(.unlicensed(.never), trial: .inactive))
-        XCTAssertFalse(TrialAccess.isUnlocked(.unlicensed(.revoked), trial: .active(daysLeft: 5)), "revoked stays locked")
-        XCTAssertFalse(TrialAccess.isUnlocked(.unlicensed(.storedInvalid), trial: .active(daysLeft: 5)), "damaged stays locked")
+        XCTAssertFalse(TrialAccess.isUnlocked(.unlicensed(.revoked), trial: .active(remaining: 5 * hour)), "revoked stays locked")
+        XCTAssertFalse(TrialAccess.isUnlocked(.unlicensed(.storedInvalid), trial: .active(remaining: 5 * hour)), "damaged stays locked")
     }
 
     func testLicenseWinsOverTheTrial() {
         for state in [licensed, early, LicenseState.off] {
-            for trial in [TrialStatus.inactive, .active(daysLeft: 2), .expired] {
+            for trial in [TrialStatus.inactive, .active(remaining: 2 * day), .expired] {
                 XCTAssertTrue(TrialAccess.isUnlocked(state, trial: trial), "\(state) \(trial)")
                 XCTAssertEqual(TrialAccess.visibleStatus(state, trial: trial), .inactive, "no trial UI for \(state)")
             }
         }
         for reason in [UnlicensedReason.revoked, .storedInvalid] {
-            XCTAssertEqual(TrialAccess.visibleStatus(.unlicensed(reason), trial: .active(daysLeft: 2)), .inactive)
+            XCTAssertEqual(TrialAccess.visibleStatus(.unlicensed(reason), trial: .active(remaining: 2 * day)), .inactive)
             XCTAssertFalse(TrialAccess.appliesTo(.unlicensed(reason)))
         }
-        XCTAssertEqual(TrialAccess.visibleStatus(.unlicensed(.never), trial: .active(daysLeft: 2)), .active(daysLeft: 2))
+        XCTAssertEqual(TrialAccess.visibleStatus(.unlicensed(.never), trial: .active(remaining: 2 * day)), .active(remaining: 2 * day))
         // The license's own answer doesn't change because of a trial.
         XCTAssertFalse(LicenseState.unlicensed(.never).isUnlocked)
     }
@@ -206,8 +253,8 @@ final class TrialStoreTests: XCTestCase {
 
 @MainActor
 final class TrialManagerTests: XCTestCase {
-    private func manager(_ store: TrialStoring, _ clock: Clock, fixed: Int? = nil) -> TrialManager {
-        TrialManager(store: store, now: { clock.date }, fixedDaysLeft: fixed)
+    private func manager(_ store: TrialStoring, _ clock: Clock, fixed: TimeInterval? = nil) -> TrialManager {
+        TrialManager(store: store, now: { clock.date }, fixedRemaining: fixed)
     }
 
     func testNothingHappensUntilStarted() {
@@ -224,20 +271,25 @@ final class TrialManagerTests: XCTestCase {
         let clock = Clock(t0)
         let m = manager(store, clock)
         m.start()
-        XCTAssertEqual(m.status, .active(daysLeft: 7))
+        XCTAssertEqual(m.status, .active(remaining: 72 * hour))
+        XCTAssertEqual(m.status.countdownText, "3 days left")
         XCTAssertEqual(store.record, TrialRecord(startDate: t0, lastSeenDate: t0))
-        clock.date = t0.addingTimeInterval(2 * day + hour)
+        clock.date = t0.addingTimeInterval(day + hour)
         m.refresh()
-        XCTAssertEqual(m.status, .active(daysLeft: 5))
+        XCTAssertEqual(m.status, .active(remaining: 47 * hour))
+        XCTAssertEqual(m.status.countdownText, "2 days left")
         XCTAssertEqual(store.record?.startDate, t0, "the start is recorded once")
         XCTAssertEqual(store.record?.lastSeenDate, clock.date)
-        clock.date = t0.addingTimeInterval(7 * day)
+        clock.date = t0.addingTimeInterval(2 * day)
+        m.refresh()
+        XCTAssertEqual(m.status.countdownText, "24 hours left")
+        clock.date = t0.addingTimeInterval(72 * hour)
         m.refresh()
         XCTAssertEqual(m.status, .expired)
         m.stop()
 
         // A later launch picks the same record up.
-        clock.date = t0.addingTimeInterval(3 * day)
+        clock.date = t0.addingTimeInterval(day)
         let again = manager(store, clock)
         again.start()
         XCTAssertEqual(again.status, .expired, "the clock set back after expiry doesn't reopen it")
@@ -245,13 +297,14 @@ final class TrialManagerTests: XCTestCase {
     }
 
     func testClockSetBackAtLaunch() {
-        let store = MemoryTrialStore(TrialRecord(startDate: t0, lastSeenDate: t0.addingTimeInterval(4 * day)))
+        let store = MemoryTrialStore(TrialRecord(startDate: t0, lastSeenDate: t0.addingTimeInterval(50 * hour)))
         let clock = Clock(t0.addingTimeInterval(-10 * day))
         let m = manager(store, clock)
         m.start()
-        XCTAssertEqual(m.status, .active(daysLeft: 3))
+        XCTAssertEqual(m.status, .active(remaining: 22 * hour))
+        XCTAssertEqual(m.status.countdownText, "22 hours left")
         XCTAssertEqual(store.record?.startDate, t0, "no new window")
-        XCTAssertEqual(store.record?.lastSeenDate, t0.addingTimeInterval(4 * day), "last-seen never moves back")
+        XCTAssertEqual(store.record?.lastSeenDate, t0.addingTimeInterval(50 * hour), "last-seen never moves back")
         m.stop()
     }
 
@@ -260,12 +313,12 @@ final class TrialManagerTests: XCTestCase {
         let clock = Clock(t0)
         let m = manager(store, clock)
         m.start()
-        clock.date = t0.addingTimeInterval(3 * day)
+        clock.date = t0.addingTimeInterval(day)
         m.refresh()
         store.clear()
-        clock.date = t0.addingTimeInterval(3 * day + hour)
+        clock.date = t0.addingTimeInterval(day + hour)
         m.refresh()
-        XCTAssertEqual(m.status, .active(daysLeft: 4))
+        XCTAssertEqual(m.status, .active(remaining: 47 * hour))
         XCTAssertEqual(store.record?.startDate, t0)
         m.stop()
     }
@@ -282,20 +335,53 @@ final class TrialManagerTests: XCTestCase {
         m.stop()
     }
 
-    func testPinnedDaysLeftNeverTouchesTheStore() {
+    func testPinnedTimeLeftNeverTouchesTheStore() {
         let store = MemoryTrialStore()
-        let m = manager(store, Clock(t0), fixed: 2)
+        let m = manager(store, Clock(t0), fixed: 2 * day)
         m.start()
-        XCTAssertEqual(m.status, .active(daysLeft: 2))
+        XCTAssertEqual(m.status, .active(remaining: 2 * day))
+        XCTAssertEqual(m.status.countdownText, "2 days left")
         m.refresh()
-        XCTAssertEqual(m.status, .active(daysLeft: 2))
+        XCTAssertEqual(m.status, .active(remaining: 2 * day))
         XCTAssertNil(store.record)
         XCTAssertEqual(store.saves, 0)
+
+        let hours = manager(store, Clock(t0), fixed: TrialManager.pinnedRemaining(daysLeft: nil, hoursLeft: 5))
+        hours.start()
+        XCTAssertEqual(hours.status.countdownText, "5 hours left")
+        XCTAssertNil(store.record)
 
         let ended = manager(store, Clock(t0), fixed: 0)
         ended.start()
         XCTAssertEqual(ended.status, .expired)
         XCTAssertNil(store.record)
+        XCTAssertEqual(store.saves, 0)
+    }
+
+    func testPinnedRemainingFromTheDebugFlags() {
+        func text(days: Int?, hours: Int?) -> String? {
+            let m = TrialManager(store: MemoryTrialStore(), fixedRemaining: TrialManager.pinnedRemaining(daysLeft: days, hoursLeft: hours))
+            m.start()
+            return m.status.countdownText
+        }
+        XCTAssertNil(TrialManager.pinnedRemaining(daysLeft: nil, hoursLeft: nil), "no flag: a real clock")
+        // --debug-trial-days-left: n × 24 hours, through the same text as a real clock.
+        XCTAssertEqual(TrialManager.pinnedRemaining(daysLeft: 1, hoursLeft: nil), 24 * hour)
+        XCTAssertEqual(TrialManager.pinnedRemaining(daysLeft: 0, hoursLeft: nil), 0)
+        XCTAssertEqual(text(days: 3, hours: nil), "3 days left")
+        XCTAssertEqual(text(days: 2, hours: nil), "2 days left")
+        XCTAssertEqual(text(days: 1, hours: nil), "24 hours left", "1 day is the hours switch")
+        XCTAssertNil(text(days: 0, hours: nil), "0 is ended")
+        // --debug-trial-hours-left: n hours.
+        XCTAssertEqual(TrialManager.pinnedRemaining(daysLeft: nil, hoursLeft: 24), 24 * hour)
+        XCTAssertEqual(text(days: nil, hours: 24), "24 hours left")
+        XCTAssertEqual(text(days: nil, hours: 2), "2 hours left")
+        XCTAssertEqual(text(days: nil, hours: 1), "1 hour left")
+        XCTAssertNil(text(days: nil, hours: 0), "0 is ended")
+        // Both set: hours-left wins.
+        XCTAssertEqual(text(days: 3, hours: 1), "1 hour left")
+        XCTAssertNil(text(days: 3, hours: 0))
+        XCTAssertEqual(text(days: 0, hours: 5), "5 hours left")
     }
 
     func testBuyURL() {
@@ -350,7 +436,7 @@ final class TrialLicenseStateTests: XCTestCase {
         let pinned = LicenseManager(configuration: LicenseConfiguration(), store: MemoryLicenseStore(), server: server,
                                     deviceID: "d", deviceLabel: "t", fixedState: .unlicensed(.revoked))
         XCTAssertTrue(pinned.isStateKnown)
-        XCTAssertFalse(TrialAccess.isUnlocked(pinned.state, trial: .active(daysLeft: 7)))
+        XCTAssertFalse(TrialAccess.isUnlocked(pinned.state, trial: .active(remaining: 72 * hour)))
         XCTAssertEqual(server.calls, 0, "no network")
     }
 }

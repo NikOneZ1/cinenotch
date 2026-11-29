@@ -505,9 +505,9 @@ private struct LicensePane: View {
                 Section {
                     Text(heading(reason))
                         .font(.system(size: 13, weight: .semibold))
-                    if let daysLeft = gate.trialStatus.daysLeftText {
+                    if let timeLeft = gate.trialStatus.countdownText {
                         LabeledContent {
-                            Text(daysLeft)
+                            Text(timeLeft)
                                 .font(.system(size: 13, weight: .semibold))
                         } label: {
                             Text("Free trial")
